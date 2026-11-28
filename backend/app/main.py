@@ -1157,62 +1157,77 @@ async def auth_delete_by_security_code(request: Request):
 @app.get("/auth/export-my-data")
 async def export_my_data(email: str = ""):
     """GDPR: Export all personal data."""
-    from app.database import _sb
     if not email:
         raise HTTPException(400, "email required")
     user = _get_user(email)
     if not user:
         raise HTTPException(404, "User not found")
-    sb = _sb()
-    user_safe = {
-        "email": user.get("email"),
-        "plan": user.get("plan"),
-        "created_at": user.get("created_at"),
-        "age_confirmed": user.get("age_confirmed"),
-    }
-    phys_resp = sb.table("physics_results").select("*") \
-        .eq("user_email", email).order("created_at", desc=True).execute()
-    measurements = []
-    for r in (phys_resp.data or []):
-        w_total = r.get("W_total_air") or r.get("W_total_water") or 0
-        measurements.append({
-            "date": r.get("created_at"),
-            "job_id": r.get("job_id"),
-            "medium": r.get("medium"),
-            "direction": r.get("direction"),
-            "duration_sec": r.get("duration_sec"),
-            "cumulative_deg": r.get("cumulative_deg"),
-            "rotational_speed_max": r.get("omega_max"),
-            "force_max_N": r.get("F_max_air") or r.get("F_max_water"),
-            "energy_joules": w_total,
-            "energy_eV": w_total / 1.602176634e-19 if w_total else 0,
-            "power_peak_W": r.get("P_peak_air") or r.get("P_peak_water"),
-            "lajtner_resonance": r.get("planck_freq"),
-            "lajtner_time": r.get("lajtner_time"),
-            "lajtner_point": r.get("lajtner_point"),
-            "lajtner_jerk": r.get("a_lajtner"),
-        })
-    fq_resp = sb.table("focus_questionnaire").select("*") \
-        .eq("user_email", email).order("created_at", desc=True).execute()
-    focus_answers = []
-    for r in (fq_resp.data or []):
-        focus_answers.append({
-            "date": r.get("created_at"),
-            "q1_illness": r.get("q1_illness"),
-            "q2_loneliness": r.get("q2_loneliness"),
-            "q3_sleep": r.get("q3_sleep"),
-            "q4_homeostasis": r.get("q4_homeostasis"),
-            "q5_stimulants": r.get("q5_stimulants"),
-            "q6_digital": r.get("q6_digital"),
-            "q7_breathing": r.get("q7_breathing"),
-            "q8_emotional": r.get("q8_emotional"),
-        })
-    return {
-        "export_date": datetime.datetime.utcnow().isoformat(),
-        "account": user_safe,
-        "measurements": measurements,
-        "focus_test_answers": focus_answers,
-    }
+    try:
+        from app.database import _sb
+        sb = _sb()
+        if not sb:
+            raise HTTPException(500, "Database unavailable")
+        user_safe = {
+            "email": user.get("email"),
+            "plan": user.get("plan"),
+            "created_at": user.get("created_at"),
+            "age_confirmed": user.get("age_confirmed"),
+        }
+        measurements = []
+        try:
+            phys_resp = sb.table("physics_results").select("*") \
+                .eq("user_email", email).order("created_at", desc=True).execute()
+            for r in (phys_resp.data or []):
+                w_total = r.get("W_total_air") or r.get("W_total_water") or 0
+                measurements.append({
+                    "date": r.get("created_at"),
+                    "job_id": r.get("job_id"),
+                    "medium": r.get("medium"),
+                    "direction": r.get("direction"),
+                    "duration_sec": r.get("duration_sec"),
+                    "cumulative_deg": r.get("cumulative_deg"),
+                    "rotational_speed_max": r.get("omega_max"),
+                    "force_max_N": r.get("F_max_air") or r.get("F_max_water"),
+                    "energy_joules": w_total,
+                    "energy_eV": w_total / 1.602176634e-19 if w_total else 0,
+                    "power_peak_W": r.get("P_peak_air") or r.get("P_peak_water"),
+                    "lajtner_resonance": r.get("planck_freq"),
+                    "lajtner_time": r.get("lajtner_time"),
+                    "lajtner_point": r.get("lajtner_point"),
+                    "lajtner_jerk": r.get("a_lajtner"),
+                })
+        except Exception:
+            pass  # measurements stay empty if table query fails
+
+        focus_answers = []
+        try:
+            fq_resp = sb.table("focus_questionnaire").select("*") \
+                .eq("user_email", email).order("created_at", desc=True).execute()
+            for r in (fq_resp.data or []):
+                focus_answers.append({
+                    "date": r.get("created_at"),
+                    "q1_illness": r.get("q1_illness"),
+                    "q2_loneliness": r.get("q2_loneliness"),
+                    "q3_sleep": r.get("q3_sleep"),
+                    "q4_homeostasis": r.get("q4_homeostasis"),
+                    "q5_stimulants": r.get("q5_stimulants"),
+                    "q6_digital": r.get("q6_digital"),
+                    "q7_breathing": r.get("q7_breathing"),
+                    "q8_emotional": r.get("q8_emotional"),
+                })
+        except Exception:
+            pass  # focus answers stay empty if table query fails
+
+        return {
+            "export_date": datetime.datetime.utcnow().isoformat(),
+            "account": user_safe,
+            "measurements": measurements,
+            "focus_test_answers": focus_answers,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"Export failed: {str(e)}")
 
 
 def add_lr_overlay(video_path: str, planck_freq: float):
