@@ -4175,3 +4175,138 @@ def health():
             "sample_interval_ms":SAMPLE_INTERVAL_MS,
             "watermark":WATERMARK_TEXT,
             "supabase":SUPABASE_URL[:35]+"..."}
+
+
+# Backend endpoint for Stripe React Native PaymentSheet
+# Add this to main.py after other /stripe/ endpoints (~line 960+)
+#
+# Requires: stripe already configured in main.py (import stripe, stripe.api_key set)
+# The existing /store/checkout stays for web; this is the native mobile flow.
+
+@app.post("/stripe/create-payment-sheet")
+async def stripe_create_payment_sheet(body: dict = Body(...)):
+    """Create PaymentIntent + EphemeralKey for React Native PaymentSheet."""
+    import stripe as stripe_lib
+
+    email = body.get("user_email", "") or body.get("email", "")
+    items = body.get("items", [])
+    coupon_code = body.get("coupon_code", "")
+    shipping_cost = body.get("shipping_cost", 0)
+
+    if not email:
+        raise HTTPException(400, "email required")
+
+    # ── Calculate total (same logic as /store/checkout) ──
+    from app.database import _sb
+    sb = _sb()
+    total_cents = 0
+    item_names = []
+
+    for item in items:
+        pid = item.get("product_id")
+        qty = item.get("qty", 1)
+        billing = item.get("billing", "monthly")
+        # Fetch product from DB
+        prod_resp = sb.table("wt_store_products").select("*").eq("id", pid).execute()
+        if not prod_resp.data:
+            continue
+        prod = prod_resp.data[0]
+        price = prod.get("price_annual") if billing == "annual" and prod.get("price_annual") else prod.get("price_usd", 0)
+        total_cents += int(float(price) * 100) * qty
+        item_names.append(prod.get("name", "Item"))
+
+    # Apply coupon discount
+    discount_cents = 0
+    if coupon_code:
+        try:
+            coup_resp = sb.table("wt_coupons").select("*").eq("code", coupon_code.upper()).execute()
+            if coup_resp.data:
+                coup = coup_resp.data[0]
+                if coup.get("type") == "percent":
+                    discount_cents = int(total_cents * coup.get("value", 0) / 100)
+                elif coup.get("type") == "fixed":
+                    discount_cents = min(int(coup.get("value", 0) * 100), total_cents)
+                elif coup.get("type") == "free":
+                    discount_cents = total_cents
+        except Exception:
+            pass
+
+    total_cents -= discount_cents
+    total_cents += int(float(shipping_cost) * 100)
+
+    if total_cents <= 0:
+        # Free order — fulfill immediately
+        try:
+            sb.table("wt_orders").insert({
+                "user_email": email,
+                "items": json.dumps(items),
+                "total_usd": 0,
+                "coupon_code": coupon_code or None,
+                "status": "fulfilled",
+                "payment_method": "free",
+            }).execute()
+        except Exception:
+            pass
+        return {"free": True}
+
+    # ── Find or create Stripe customer ──
+    customers = stripe_lib.Customer.list(email=email, limit=1)
+    if customers.data:
+        customer = customers.data[0]
+    else:
+        customer = stripe_lib.Customer.create(email=email)
+
+    # ── Ephemeral key ──
+    ephemeral_key = stripe_lib.EphemeralKey.create(
+        customer=customer.id,
+        stripe_version="2024-04-10",
+    )
+
+    # ── PaymentIntent ──
+    payment_intent = stripe_lib.PaymentIntent.create(
+        amount=total_cents,
+        currency="usd",
+        customer=customer.id,
+        metadata={
+            "email": email,
+            "items": json.dumps(items),
+            "coupon_code": coupon_code or "",
+            "shipping_cost": str(shipping_cost),
+            "source": "mobile_payment_sheet",
+        },
+        automatic_payment_methods={"enabled": True},
+    )
+
+    # ── Create order in pending state ──
+    try:
+        sb.table("wt_orders").insert({
+            "user_email": email,
+            "items": json.dumps(items),
+            "total_usd": total_cents / 100,
+            "coupon_code": coupon_code or None,
+            "status": "pending",
+            "payment_method": "stripe_payment_sheet",
+            "stripe_payment_intent": payment_intent.id,
+        }).execute()
+    except Exception:
+        pass  # Order tracking is best-effort
+
+    return {
+        "paymentIntent": payment_intent.client_secret,
+        "ephemeralKey": ephemeral_key.secret,
+        "customer": customer.id,
+    }
+
+
+# ── WEBHOOK: Add this case to your existing Stripe webhook handler ──
+# In your webhook endpoint (e.g. /stripe/webhook), add handling for:
+#
+#   if event["type"] == "payment_intent.succeeded":
+#       pi = event["data"]["object"]
+#       if pi.get("metadata", {}).get("source") == "mobile_payment_sheet":
+#           email = pi["metadata"]["email"]
+#           # Update order status to "fulfilled"
+#           sb.table("wt_orders") \
+#             .update({"status": "fulfilled"}) \
+#             .eq("stripe_payment_intent", pi["id"]) \
+#             .execute()
