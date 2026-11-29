@@ -4177,29 +4177,31 @@ def health():
             "supabase":SUPABASE_URL[:35]+"..."}
 
 
-# Backend endpoint for Stripe React Native PaymentSheet
-# Add this to main.py after other /stripe/ endpoints
-# Uses Request instead of Body to avoid import issues
-
-from fastapi import Request   # <-- add to existing imports at top if not already there
+# REPLACE the entire stripe_create_payment_sheet function in main.py with this:
 
 @app.post("/stripe/create-payment-sheet")
 async def stripe_create_payment_sheet(request: Request):
     """Create PaymentIntent + EphemeralKey for React Native PaymentSheet."""
+    import json as _json
+    import stripe
+    from app.database import _sb
+
     body = await request.json()
 
-    email = body.get("user_email", "") or body.get("email", "")
+    user_email = body.get("user_email", "") or body.get("email", "")
     items = body.get("items", [])
     coupon_code = body.get("coupon_code", "")
     shipping_cost = body.get("shipping_cost", 0)
+    shipping_info = body.get("shipping", {}) or {}
 
-    if not email:
+    if not user_email:
         raise HTTPException(400, "email required")
 
-    # ── Calculate total ──
-    from app.database import _sb
     sb = _sb()
-    total_cents = 0
+
+    # ── Calculate total (same logic as /store/checkout) ──
+    subtotal = 0.0
+    order_items = []
 
     for item in items:
         pid = item.get("product_id")
@@ -4210,59 +4212,94 @@ async def stripe_create_payment_sheet(request: Request):
             continue
         prod = prod_resp.data[0]
         price = prod.get("price_annual") if billing == "annual" and prod.get("price_annual") else prod.get("price_usd", 0)
-        total_cents += int(float(price) * 100) * qty
+        subtotal += float(price) * qty
+        order_items.append({
+            "product_id": pid,
+            "name": prod.get("name", "Item"),
+            "qty": qty,
+            "price": float(price),
+            "billing": billing,
+        })
 
-    # Apply coupon
-    discount_cents = 0
+    # ── Apply coupon ──
+    discount = 0.0
     if coupon_code:
         try:
             coup_resp = sb.table("store_coupons").select("*").eq("code", coupon_code.upper()).execute()
             if coup_resp.data:
-                coup = coup_resp.data[0]
-                if coup.get("type") == "percent":
-                    discount_cents = int(total_cents * coup.get("value", 0) / 100)
-                elif coup.get("type") == "fixed":
-                    discount_cents = min(int(coup.get("value", 0) * 100), total_cents)
-                elif coup.get("type") == "free":
-                    discount_cents = total_cents
+                c = coup_resp.data[0]
+                if c.get("type") == "percent":
+                    discount = subtotal * c.get("value", 0) / 100
+                elif c.get("type") == "fixed":
+                    discount = min(float(c.get("value", 0)), subtotal)
+                elif c.get("type") == "free":
+                    discount = subtotal
+                # Increment used_count
+                sb.table("store_coupons").update({"used_count": (c.get("used_count") or 0) + 1}) \
+                    .eq("id", c["id"]).execute()
         except Exception:
             pass
 
-    total_cents = total_cents - discount_cents + int(float(shipping_cost) * 100)
+    total = max(0.0, subtotal - discount + float(shipping_cost))
 
-    if total_cents <= 0:
-        return {"free": True}
+    # ── Create order record ──
+    order_resp = sb.table("store_orders").insert({
+        "user_email":       user_email,
+        "status":           "pending",
+        "total_usd":        round(total, 2),
+        "discount_usd":     round(discount, 2),
+        "coupon_code":      coupon_code or None,
+        "items":            _json.dumps(order_items),
+        "shipping_name":    shipping_info.get("name"),
+        "shipping_addr":    shipping_info.get("addr"),
+        "shipping_city":    shipping_info.get("city"),
+        "shipping_country": shipping_info.get("country"),
+        "shipping_zip":     shipping_info.get("zip"),
+        "shipping_cost":    float(shipping_cost),
+    }).execute()
+    order_id = order_resp.data[0]["id"] if order_resp.data else "unknown"
 
-    # ── Stripe customer ──
-    import stripe
+    # If total is 0 (100% coupon), fulfill immediately
+    if total <= 0:
+        _fulfill_order(sb, order_id, order_items, user_email)
+        return {"ok": True, "free": True, "order_id": order_id}
+
+    # ── Stripe ──
     stripe.api_key = STRIPE_SECRET_KEY
-    customers = stripe.Customer.list(email=email, limit=1)
+
+    # Find or create Stripe customer
+    customers = stripe.Customer.list(email=user_email, limit=1)
     if customers.data:
         customer = customers.data[0]
     else:
-        customer = stripe.Customer.create(email=email)
+        customer = stripe.Customer.create(email=user_email)
 
-    # ── Ephemeral key ──
+    # Ephemeral key
     ephemeral_key = stripe.EphemeralKey.create(
         customer=customer.id,
         stripe_version="2024-04-10",
     )
 
-    # ── PaymentIntent ──
+    # PaymentIntent
     payment_intent = stripe.PaymentIntent.create(
-        amount=total_cents,
+        amount=int(total * 100),
         currency="usd",
         customer=customer.id,
         metadata={
-            "email": email,
-            "items": json.dumps(items),
+            "order_id": order_id,
+            "user_email": user_email,
             "source": "mobile_payment_sheet",
         },
         automatic_payment_methods={"enabled": True},
     )
 
+    # Save stripe payment intent to order
+    sb.table("store_orders").update({"stripe_session": payment_intent.id}) \
+        .eq("id", order_id).execute()
+
     return {
         "paymentIntent": payment_intent.client_secret,
         "ephemeralKey": ephemeral_key.secret,
         "customer": customer.id,
+        "order_id": order_id,
     }
