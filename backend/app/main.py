@@ -4216,6 +4216,7 @@ async def stripe_create_payment_sheet(request: Request):
         order_items.append({
             "product_id": pid,
             "name": prod.get("name", "Item"),
+            "type": prod.get("type", ""),
             "qty": qty,
             "price": float(price),
             "billing": billing,
@@ -4303,6 +4304,67 @@ async def stripe_create_payment_sheet(request: Request):
         "customer": customer.id,
         "order_id": order_id,
     }
+
+# Backend endpoint to fulfill store order after PaymentSheet success
+# Add this to main.py after other /stripe/ endpoints
+
+@app.post("/stripe/fulfill-store-order")
+async def stripe_fulfill_store_order(request: Request):
+    """Verify PaymentIntent is paid, then fulfill the order (bundles, subscriptions, etc.)."""
+    import stripe
+    import json as _json
+    from app.database import _sb
+
+    stripe.api_key = STRIPE_SECRET_KEY
+    body = await request.json()
+
+    order_id = body.get("order_id", "")
+    user_email = (body.get("user_email") or body.get("email") or "").strip().lower()
+
+    if not order_id or not user_email:
+        raise HTTPException(400, "order_id and email required")
+
+    sb = _sb()
+
+    # Look up order
+    order_resp = sb.table("store_orders").select("*").eq("id", order_id).execute()
+    if not order_resp.data:
+        raise HTTPException(404, "Order not found")
+    order = order_resp.data[0]
+
+    # Verify email matches
+    if order["user_email"].lower() != user_email:
+        raise HTTPException(403, "Email mismatch")
+
+    # Already fulfilled?
+    if order["status"] == "fulfilled":
+        return {"ok": True, "already": True}
+
+    # Verify payment in Stripe (if order has a stripe_session / payment_intent)
+    pi_id = order.get("stripe_session") or ""
+    if pi_id:
+        try:
+            pi = stripe.PaymentIntent.retrieve(pi_id)
+            if pi.status != "succeeded":
+                raise HTTPException(400, f"Payment not completed: {pi.status}")
+        except stripe.error.StripeError as e:
+            raise HTTPException(400, str(e))
+
+    # Update order status to paid
+    sb.table("store_orders").update({
+        "status": "paid",
+        "stripe_payment": pi_id,
+    }).eq("id", order_id).execute()
+
+    # Fulfill (activate subscriptions, bundle grants, mark fulfilled)
+    items = _json.loads(order.get("items", "[]"))
+    _fulfill_order(sb, order_id, items, user_email)
+
+    # Check what plan the user has now (bundle may have granted subscription)
+    user_resp = sb.table("wt_users").select("plan").eq("email", user_email).execute()
+    granted_plan = user_resp.data[0]["plan"] if user_resp.data else None
+
+    return {"ok": True, "fulfilled": True, "granted_plan": granted_plan}
 
 # Backend endpoint for Plan SUBSCRIPTION via React Native PaymentSheet
 # Add this to main.py after other /stripe/ endpoints
