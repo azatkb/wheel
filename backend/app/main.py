@@ -4351,16 +4351,29 @@ async def stripe_create_plan_payment_sheet(request: Request):
     # ── Create a Subscription (incomplete until PaymentSheet confirms) ──
     meta = {"user_email": email, "plan": plan, "billing": billing, "source": "mobile_plan_payment_sheet"}
 
+    # ── Create or reuse a Stripe Price (Subscription API needs a Price, not price_data) ──
+    product_name = f"Lajtner Code {plan.capitalize()} ({billing}ly)"
+    # Find existing product or create
+    products = stripe.Product.list(limit=10)
+    product = None
+    for p in products.auto_paging_iter():
+        if p.name == product_name and p.active:
+            product = p
+            break
+    if not product:
+        product = stripe.Product.create(name=product_name)
+
+    # Create a recurring price on this product
+    price_obj = stripe.Price.create(
+        product=product.id,
+        unit_amount=amount_cents,
+        currency=currency,
+        recurring={"interval": "month" if billing == "month" else "year"},
+    )
+
     subscription = stripe.Subscription.create(
         customer=customer.id,
-        items=[{
-            "price_data": {
-                "currency": currency,
-                "product_data": {"name": f"Lajtner Code {plan.capitalize()} ({billing}ly)"},
-                "unit_amount": amount_cents,
-                "recurring": {"interval": "month" if billing == "month" else "year"},
-            },
-        }],
+        items=[{"price": price_obj.id}],
         payment_behavior="default_incomplete",
         payment_settings={"save_default_payment_method": "on_subscription"},
         expand=["latest_invoice.payment_intent"],
