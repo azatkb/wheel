@@ -4303,3 +4303,84 @@ async def stripe_create_payment_sheet(request: Request):
         "customer": customer.id,
         "order_id": order_id,
     }
+
+# Backend endpoint for Plan subscription via React Native PaymentSheet
+# Add this to main.py after other /stripe/ endpoints
+#
+# This creates a PaymentIntent for a subscription plan purchase.
+# After payment_intent.succeeded webhook fires, activate the user's plan.
+
+@app.post("/stripe/create-plan-payment-sheet")
+async def stripe_create_plan_payment_sheet(request: Request):
+    """Create PaymentIntent + EphemeralKey for Plan subscription via PaymentSheet."""
+    import stripe
+    from app.database import _sb
+
+    stripe.api_key = STRIPE_SECRET_KEY
+    body = await request.json()
+
+    email = body.get("email", "")
+    plan = body.get("plan", "")       # "pro" or "ultimate"
+    billing = body.get("billing", "month")  # "month" or "year"
+
+    if not email:
+        raise HTTPException(400, "email required")
+    if plan not in ("pro", "ultimate"):
+        raise HTTPException(400, "Invalid plan")
+
+    # ── Plan prices (must match PLANS in frontend) ──
+    PLAN_PRICES = {
+        "pro":      {"month": 19.90, "year": 149.90},
+        "ultimate": {"month": 49.00, "year": 499.90},
+    }
+
+    price = PLAN_PRICES[plan].get(billing, PLAN_PRICES[plan]["month"])
+    amount_cents = int(price * 100)
+
+    # ── Find or create Stripe customer ──
+    customers = stripe.Customer.list(email=email, limit=1)
+    if customers.data:
+        customer = customers.data[0]
+    else:
+        customer = stripe.Customer.create(email=email)
+
+    # ── Ephemeral key ──
+    ephemeral_key = stripe.EphemeralKey.create(
+        customer=customer.id,
+        stripe_version="2024-04-10",
+    )
+
+    # ── PaymentIntent ──
+    payment_intent = stripe.PaymentIntent.create(
+        amount=amount_cents,
+        currency="eur",
+        customer=customer.id,
+        metadata={
+            "email": email,
+            "plan": plan,
+            "billing": billing,
+            "source": "mobile_plan_payment_sheet",
+        },
+        automatic_payment_methods={"enabled": True},
+    )
+
+    return {
+        "paymentIntent": payment_intent.client_secret,
+        "ephemeralKey": ephemeral_key.secret,
+        "customer": customer.id,
+    }
+
+
+# ── WEBHOOK: Add this case to your existing Stripe webhook handler ──
+# In your webhook endpoint, add handling for:
+#
+#   if event["type"] == "payment_intent.succeeded":
+#       pi = event["data"]["object"]
+#       meta = pi.get("metadata", {})
+#       if meta.get("source") == "mobile_plan_payment_sheet":
+#           email = meta["email"]
+#           plan = meta["plan"]
+#           billing = meta["billing"]
+#           # Activate the user's plan:
+#           sb = _sb()
+#           sb.table("profiles").update({"plan": plan}).eq("email", email).execute()
