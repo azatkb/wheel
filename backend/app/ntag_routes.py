@@ -136,3 +136,36 @@ def sim(uid: str = Query("04A1B2C3D4E580"), counter: int = Query(1)):
         "store": "memory" if _use_memory else "supabase",
         "note": "open tap_url to simulate tapping this tag",
     }
+
+"""
+Add to main.py (or ntag_routes.py) on wheelttt.xyz.
+Mobile version of /verify — returns JSON instead of redirect.
+Mobile app calls this directly with picc+cmac from the NFC chip URL.
+"""
+
+@router.get("/verify/mobile")
+def verify_mobile(picc: str = Query(...), cmac: str = Query(...)):
+    from app.database import _sb
+    import secrets
+
+    res = verify_sun(NTAG_KEY, picc, cmac)
+    if not res.get("valid"):
+        return {"ok": False, "error": "Invalid or counterfeit tag"}
+
+    uid, counter = res["uid"], res["counter"]
+
+    tag = tag_get(uid)
+    if not tag:
+        return {"ok": False, "error": "Unknown device"}
+
+    last = tag.get("last_counter")
+    last = -1 if last is None else int(last)
+    if counter <= last:
+        return {"ok": False, "error": "Replay detected"}
+
+    tag_set_counter(uid, counter)
+
+    token = secrets.token_urlsafe(24)
+    session_create(token, uid)
+
+    return {"ok": True, "uid": uid, "dev_token": token}
