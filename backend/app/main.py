@@ -4409,3 +4409,46 @@ async def stripe_create_plan_payment_sheet(request: Request):
 #               upd = {"plan": plan, "pro_until": None}
 #               if plan == "ultimate": upd["ultimate_until"] = None
 #               sb.table("wt_users").update(upd).eq("email", email).execute()
+
+# Backend endpoint to activate plan after PaymentSheet success
+# Add this to main.py after other /stripe/ endpoints
+
+@app.post("/stripe/activate-plan")
+async def stripe_activate_plan(request: Request):
+    """Verify subscription is active and update user's plan in DB."""
+    import stripe
+    from app.database import _sb
+
+    stripe.api_key = STRIPE_SECRET_KEY
+    body = await request.json()
+
+    email = (body.get("email") or "").strip().lower()
+    plan = (body.get("plan") or "").strip().lower()
+    subscription_id = body.get("subscription_id", "")
+
+    if not email or not plan:
+        raise HTTPException(400, "email and plan required")
+    if plan not in ("pro", "ultimate"):
+        raise HTTPException(400, "Invalid plan")
+
+    # Verify the subscription is actually active/paid in Stripe
+    if subscription_id:
+        try:
+            sub = stripe.Subscription.retrieve(subscription_id)
+            if sub.status not in ("active", "trialing"):
+                raise HTTPException(400, f"Subscription not active: {sub.status}")
+            # Verify email matches
+            cust = stripe.Customer.retrieve(sub.customer)
+            if cust.email and cust.email.lower() != email:
+                raise HTTPException(403, "Email mismatch")
+        except stripe.error.StripeError as e:
+            raise HTTPException(400, str(e))
+
+    # Update user plan in DB
+    sb = _sb()
+    upd = {"plan": plan, "pro_until": None}
+    if plan == "ultimate":
+        upd["ultimate_until"] = None
+    sb.table("wt_users").update(upd).eq("email", email).execute()
+
+    return {"ok": True, "plan": plan}
