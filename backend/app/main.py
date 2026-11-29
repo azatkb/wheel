@@ -4197,6 +4197,7 @@ async def stripe_create_payment_sheet(request: Request):
         raise HTTPException(400, "email required")
 
     # ── Calculate total ──
+    from app.database import _sb
     sb = _sb()
     total_cents = 0
 
