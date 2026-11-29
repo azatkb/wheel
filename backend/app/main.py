@@ -4205,7 +4205,7 @@ async def stripe_create_payment_sheet(request: Request):
         pid = item.get("product_id")
         qty = item.get("qty", 1)
         billing = item.get("billing", "monthly")
-        prod_resp = sb.table("wt_store_products").select("*").eq("id", pid).execute()
+        prod_resp = sb.table("store_products").select("*").eq("id", pid).execute()
         if not prod_resp.data:
             continue
         prod = prod_resp.data[0]
@@ -4216,7 +4216,7 @@ async def stripe_create_payment_sheet(request: Request):
     discount_cents = 0
     if coupon_code:
         try:
-            coup_resp = sb.table("wt_coupons").select("*").eq("code", coupon_code.upper()).execute()
+            coup_resp = sb.table("store_coupons").select("*").eq("code", coupon_code.upper()).execute()
             if coup_resp.data:
                 coup = coup_resp.data[0]
                 if coup.get("type") == "percent":
@@ -4234,6 +4234,8 @@ async def stripe_create_payment_sheet(request: Request):
         return {"free": True}
 
     # ── Stripe customer ──
+    import stripe
+    stripe.api_key = STRIPE_SECRET_KEY
     customers = stripe.Customer.list(email=email, limit=1)
     if customers.data:
         customer = customers.data[0]
