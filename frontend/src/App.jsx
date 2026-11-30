@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Routes, Route, NavLink, Navigate } from 'react-router-dom'
+import { Routes, Route, NavLink, Navigate, useNavigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './hooks/useAuth.jsx'
 import { API } from './config'
 import UserManagement from './pages/UserManagement'
@@ -91,12 +91,19 @@ function ChipRequired() {
 
 function Shell() {
   const { user, logout } = useAuth()
+  const navigate = useNavigate()
   const [menuOpen, setMenuOpen]     = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [theme, setTheme] = useState(() => localStorage.getItem('wt_theme') || 'dark')
   const [hasChip, setHasChip] = useState(false)
 
-  if (!user) return <Navigate to="/login" replace />
+  // Redirect to login via useEffect (not <Navigate>) to avoid
+  // "Cannot update a component while rendering" (React error #300)
+  useEffect(() => {
+    if (!user) navigate('/login', { replace: true })
+  }, [user, navigate])
+
+  if (!user) return null
   const initials = user.email.slice(0, 2).toUpperCase()
   const master = isMaster(user.email)
 

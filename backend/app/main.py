@@ -4514,3 +4514,34 @@ async def stripe_activate_plan(request: Request):
     sb.table("wt_users").update(upd).eq("email", email).execute()
 
     return {"ok": True, "plan": plan}
+
+
+# ── PUT /store/orders/{order_id}/status ──────────────────────────────────
+# Add this endpoint to main.py (backend)
+# Allows admin to change order status from StoreAdmin panel
+
+from pydantic import BaseModel
+
+class OrderStatusUpdate(BaseModel):
+    status: str
+    admin_email: str
+
+MASTER_EMAILS = ['azatkb22@gmail.com', 'lajtnert@gmail.com']
+VALID_STATUSES = ['pending', 'paid', 'processing', 'shipped', 'fulfilled', 'cancelled']
+
+@app.put("/store/orders/{order_id}/status")
+async def update_order_status(order_id: str, body: OrderStatusUpdate):
+    if body.admin_email.lower() not in MASTER_EMAILS:
+        raise HTTPException(status_code=403, detail="Admin only")
+    if body.status not in VALID_STATUSES:
+        raise HTTPException(status_code=400, detail=f"Invalid status. Must be one of: {', '.join(VALID_STATUSES)}")
+
+    from app.database import _sb
+    sb = _sb()
+
+    r = sb.table("store_orders").update({"status": body.status}).eq("id", order_id).execute()
+
+    if not r.data:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    return {"ok": True, "status": body.status}

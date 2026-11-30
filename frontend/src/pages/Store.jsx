@@ -446,9 +446,27 @@ function Cart({ items, onRemove, onCheckout, user }) {
         )}
       </div>
 
+      {/* Validation for physical products */}
+      {hasPhysical && (!shipping.city || !shipping.country) && (
+        <div style={{fontSize:'.8rem',color:'var(--amber)',marginTop:'.75rem',
+          padding:'.5rem .75rem',background:'rgba(255,136,0,.08)',borderRadius:6,
+          border:'1px solid rgba(255,136,0,.2)'}}>
+          ⚠ City and Country are required for physical products
+        </div>
+      )}
+      {hasPhysical && shipping.city && shipping.country && shippingCost === 0 && (
+        <div style={{fontSize:'.8rem',color:'var(--amber)',marginTop:'.5rem',
+          padding:'.5rem .75rem',background:'rgba(255,136,0,.08)',borderRadius:6,
+          border:'1px solid rgba(255,136,0,.2)'}}>
+          ⚠ Please estimate shipping before checkout
+        </div>
+      )}
+
       <button onClick={() => onCheckout({ coupon_code: coupon, couponData,
           shipping, shipping_cost: shippingCost, total })}
-        className="btn btn-primary" style={{width:'100%',marginTop:'1rem',fontSize:'1rem',padding:'.85rem'}}>
+        disabled={hasPhysical && (!shipping.city || !shipping.country || shippingCost === 0)}
+        className="btn btn-primary" style={{width:'100%',marginTop:'1rem',fontSize:'1rem',padding:'.85rem',
+          opacity: hasPhysical && (!shipping.city || !shipping.country || shippingCost === 0) ? 0.5 : 1}}>
         {total === 0 ? '🎁 Claim for Free' : '💳 Checkout'}
       </button>
     </div>

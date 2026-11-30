@@ -91,7 +91,7 @@ export default function History() {
             {expanded === j.id && (
               <div className="track-detail">
                 {detail[j.id] ? (
-                  <TrackDetail id={j.id} job={j} data={detail[j.id]} />
+                  <TrackDetail id={j.id} job={j} data={detail[j.id]} canDownload={canDownload} />
                 ) : (
                   <div style={{color:'#64748b',fontSize:'.8rem'}}>Loading...</div>
                 )}
@@ -121,7 +121,7 @@ export default function History() {
   )
 }
 
-function TrackDetail({ id, job, data }) {
+function TrackDetail({ id, job, data, canDownload }) {
   const [showTbl, setShowTbl] = useState(false)
   const { samples, phys } = data
   const msg = phys?.message || {}

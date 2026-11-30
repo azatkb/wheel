@@ -48,7 +48,10 @@ export function AuthProvider({ children }) {
 
   const logout = () => {
     localStorage.removeItem('wt_user')
-    setUser(null)
+    // Full reload instead of setUser(null) — avoids React re-render cascade
+    // that triggers "Cannot update a component while rendering" (error #300).
+    // On reload, useState initializer reads localStorage → null → login page.
+    window.location.reload()
   }
 
   return (

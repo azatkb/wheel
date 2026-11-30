@@ -433,6 +433,18 @@ function BundleBuilder({ user, products, showMsg }) {
   )
 }
 
+// ── Order status options ─────────────────────────────────────────────────────
+const ORDER_STATUSES = ['pending', 'paid', 'processing', 'shipped', 'fulfilled', 'cancelled']
+
+const STATUS_COLORS = {
+  pending:    { bg: 'rgba(255,136,0,.15)',   color: 'var(--amber)' },
+  paid:       { bg: 'rgba(68,170,255,.15)',  color: 'var(--blue)' },
+  processing: { bg: 'rgba(160,120,255,.15)', color: '#a078ff' },
+  shipped:    { bg: 'rgba(0,200,255,.15)',   color: '#00c8ff' },
+  fulfilled:  { bg: 'rgba(0,255,136,.15)',   color: 'var(--green)' },
+  cancelled:  { bg: 'rgba(255,68,68,.15)',   color: 'var(--red)' },
+}
+
 // ── Allocations: view units + edit Notes/status per series ──────────────────
 const NOTE_OPTIONS = ['Ready to Claim', 'Reserved', 'In Production',
                       'Preparing for Dispatch', 'Delivered']
@@ -570,6 +582,27 @@ export default function StoreAdmin() {
 
   const showMsg = (m) => { setMsg(m); setTimeout(() => setMsg(''), 3000) }
 
+  const [updatingOrder, setUpdatingOrder] = useState(null)
+
+  const updateOrderStatus = async (orderId, newStatus) => {
+    setUpdatingOrder(orderId)
+    try {
+      const r = await fetch(`${API}/store/orders/${orderId}/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: newStatus, admin_email: user.email })
+      })
+      if (r.ok) {
+        setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: newStatus } : o))
+        showMsg('✓ Status updated')
+      } else {
+        const d = await r.json()
+        showMsg('Error: ' + (d.detail || 'Failed to update'))
+      }
+    } catch { showMsg('Network error') }
+    setUpdatingOrder(null)
+  }
+
   const addCoupon = async () => {
     setSaving(true)
     const r = await fetch(`${API}/store/coupons`, {
@@ -655,14 +688,21 @@ export default function StoreAdmin() {
                       <td style={{color:'var(--green)',fontWeight:700}}>${o.total_usd}</td>
                       <td style={{color:'var(--amber)'}}>{o.discount_usd > 0 ? `-$${o.discount_usd}` : '—'}</td>
                       <td>
-                        <span style={{fontSize:'.7rem',padding:'.15rem .4rem',borderRadius:4,fontWeight:600,
-                          background: o.status==='fulfilled' ? 'rgba(0,255,136,.15)'
-                                   : o.status==='paid'       ? 'rgba(68,170,255,.15)'
-                                   : 'rgba(255,136,0,.15)',
-                          color: o.status==='fulfilled' ? 'var(--green)'
-                               : o.status==='paid'       ? 'var(--blue)' : 'var(--amber)'}}>
-                          {o.status}
-                        </span>
+                        <select
+                          value={o.status || 'pending'}
+                          onChange={e => updateOrderStatus(o.id, e.target.value)}
+                          disabled={updatingOrder === o.id}
+                          style={{
+                            fontSize:'.72rem', padding:'.2rem .4rem', borderRadius:4,
+                            fontWeight:600, cursor:'pointer', border:'none',
+                            background: (STATUS_COLORS[o.status] || STATUS_COLORS.pending).bg,
+                            color: (STATUS_COLORS[o.status] || STATUS_COLORS.pending).color,
+                            opacity: updatingOrder === o.id ? 0.5 : 1,
+                          }}>
+                          {ORDER_STATUSES.map(s => (
+                            <option key={s} value={s}>{s}</option>
+                          ))}
+                        </select>
                       </td>
                       <td style={{color:'var(--amber)',fontSize:'.75rem'}}>{o.coupon_code||'—'}</td>
                       <td style={{color:'var(--muted)',fontSize:'.7rem'}}>
