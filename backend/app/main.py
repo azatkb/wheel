@@ -2915,26 +2915,28 @@ def questionnaire_export_csv(admin_email: str = ""):
 
 def _odds_ratio(A, B, C, D):
     """Odds Ratio + 95% CI + Chi-square p-value using scipy.stats (as specified)."""
-    import numpy as np
+    import math, numpy as np
     import scipy.stats as stats
     data = np.array([[int(A), int(B)], [int(C), int(D)]], dtype=int)
-    # Odds Ratio + 95% CI
     res_or = stats.contingency.odds_ratio(data)
     odds_ratio = float(res_or.statistic)
     ci_lower, ci_upper = res_or.confidence_interval(confidence_level=0.95)
-    # Chi-square (pure formula, Yates correction off)
     chi2_stat, p_value, dof, expected = stats.chi2_contingency(data, correction=False)
     N = A + B + C + D
+
+    def safe(v):
+        v = float(v)
+        return None if (math.isinf(v) or math.isnan(v)) else round(v, 4)
+
     return {
         "N": int(N), "A": int(A), "B": int(B), "C": int(C), "D": int(D),
-        "odds_ratio": round(odds_ratio, 4),
-        "ci_lower": round(float(ci_lower), 4),
-        "ci_upper": round(float(ci_upper), 4),
-        "chi2": round(float(chi2_stat), 4),
-        "p_value": round(float(p_value), 5),
+        "odds_ratio": safe(odds_ratio),
+        "ci_lower": safe(ci_lower),
+        "ci_upper": safe(ci_upper),
+        "chi2": safe(chi2_stat),
+        "p_value": safe(p_value),
         "significant": bool(p_value < 0.05),
     }
-
 
 @app.post("/stats/odds-ratio")
 async def stats_odds_ratio(req: Request):
