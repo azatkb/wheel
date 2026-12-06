@@ -1043,7 +1043,8 @@ async def auth_register(request: Request):
     # Proverka tol'ko esli frontend prislal pole (= novyy frontend s checkbox)
     if age_confirmed is not None and not age_confirmed:
         raise HTTPException(400, "You must confirm that you are an adult where you live.")
-    if not await _verify_recaptcha(recaptcha_token):
+    is_mobile = body.get("platform") == "mobile"
+    if not is_mobile and not await _verify_recaptcha(recaptcha_token):
         raise HTTPException(400, "reCAPTCHA verification failed. Please try again.")
     if _get_user(email):
         raise HTTPException(409, "Email already registered")
