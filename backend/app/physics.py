@@ -645,6 +645,13 @@ def calculate(phases: dict) -> dict:
                 lajtner_jerk_deg = _theta_dg / (_t_move ** 3)               # degree/s^3
                 lajtner_jerk_rad = math.radians(_theta_dg) / (_t_move ** 3) # rad/s^3
 
+    # --- Lajtner Yank: Y = M × j × r  (N/s)
+    #   M = total star mass, j = jerk (rad/s³), r = force radius
+    lajtner_yank_ns = None
+    if lajtner_jerk_rad is not None:
+        _M_total = m_hub + num_spokes * m_spoke   # 2.80e-4 kg
+        lajtner_yank_ns = _M_total * lajtner_jerk_rad * L_force   # N/s
+
     # ── Per-case calculation ───────────────────────────────────────────
     def _case(M_res: float) -> dict:
         """Calculate all 20 variables for one resistance case."""
@@ -752,6 +759,7 @@ def calculate(phases: dict) -> dict:
         "lajtner_time":      lajtner_time,       # s          (all plans)
         "lajtner_jerk_deg":  lajtner_jerk_deg,   # degree/s^3 (Pro + Ultimate, user-facing)
         "lajtner_jerk_rad":  lajtner_jerk_rad,   # rad/s^3    (Pro + Ultimate, master)
+        "lajtner_yank_ns":   lajtner_yank_ns,    # N/s        (Pro + Ultimate)
         "ideal":      _ideal,
         "air":        _add_resistance(_ideal, 1.0),
         "water":      _add_resistance(_ideal, WATER_MULT),
@@ -973,6 +981,8 @@ def build_user_message(result: dict, medium: str,
             out["display"]["lajtner_jerk_deg"] = result["lajtner_jerk_deg"]   # degree/s^3 (user)
         if result.get("lajtner_jerk_rad") is not None:
             out["display"]["lajtner_jerk_rad"] = result["lajtner_jerk_rad"]   # rad/s^3 (master)
+        if result.get("lajtner_yank_ns") is not None:
+            out["display"]["lajtner_yank_ns"] = result["lajtner_yank_ns"]     # N/s
     out["display"]["medium"] = medium   # so UI can print "measured in air/water"
 
     # ── Personal ranking (paid) ────────────────────────────────────────

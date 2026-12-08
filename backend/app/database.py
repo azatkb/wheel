@@ -522,6 +522,7 @@ def save_physics_result(job_id: str, email: str, medium: str,
                 "lajtner_time":     result.get("lajtner_time"),
                 "lajtner_jerk_deg": result.get("lajtner_jerk_deg"),
                 "lajtner_jerk_rad": result.get("lajtner_jerk_rad"),
+                "lajtner_yank_ns":  result.get("lajtner_yank_ns"),
             }),
         }
         # Replace any existing row for this job (so reprocessing UPDATES the
