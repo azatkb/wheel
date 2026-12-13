@@ -6,7 +6,7 @@ import { API } from '../config'
 const fmtLR = (v) => {
   if (!v || v <= 0) return '—'
   const e = Math.floor(Math.log10(v))
-  return `${(v / Math.pow(10, e)).toFixed(2)}L${e >= 0 ? '+' : ''}${e}R`
+  return `${(v / Math.pow(10, e)).toFixed(2)}L ${e >= 0 ? '+' : ''}${e}R`
 }
 const fmtLT = (v) => (v != null ? `${(+v).toFixed(3)}` : '—')       // seconds
 const SUP = { '-':'⁻',0:'⁰',1:'¹',2:'²',3:'³',4:'⁴',5:'⁵',6:'⁶',7:'⁷',8:'⁸',9:'⁹' }
@@ -20,23 +20,24 @@ const fmtDur = (s) => (s != null ? `${(+s).toFixed(1)}s` : '—')
 const fmtHand = (h) => (h === true || h === 'true' ? 'hand' : h === false || h === 'false' ? 'no hand' : '—')
 
 // metric meta: label, formatter, colour, and "best" direction
+const fmtLY = fmtLJ   // same scientific notation formatter
 const METRICS = {
   LR: { label: 'LR', full: 'Lajtner Resonance', unit: '—',    fmt: fmtLR, color: '#44aaff', bestHigh: true  },
   LT: { label: 'LT', full: 'Lajtner Time',      unit: 's',    fmt: fmtLT, color: '#ff8800', bestHigh: false },
   LJ: { label: 'LJ', full: 'Lajtner Jerk',      unit: '°/s³', fmt: fmtLJ, color: '#00c271', bestHigh: true  },
+  LY: { label: 'LY', full: 'Lajtner Yank',      unit: 'N/s',  fmt: fmtLY, color: '#c06ef0', bestHigh: true  },
 }
 
 export default function ResonanceList() {
   const { user } = useAuth()
   const plan = (user?.plan || 'basic').toLowerCase()
-  // plan gating: Basic = LR · Pro = LR+LT · Ultimate = LR+LT+LJ
   const [data, setData]   = useState(null)
-  // plan gating: Basic = LR · Pro = LR+LT · Ultimate/Master = LR+LT+LJ
-  const cols = (data?.is_master || plan === 'ultimate') ? ['LR','LT','LJ']
+  // plan gating: Basic = LR · Pro = LR+LT · Ultimate/Master = LR+LT+LJ+LY
+  const cols = (data?.is_master || plan === 'ultimate') ? ['LR','LT','LJ','LY']
              : plan === 'pro' ? ['LR','LT'] : ['LR']
   const [loading, setLoading] = useState(true)
   const [scope, setScope] = useState('mine')       // 'mine' | 'all'
-  const [sortKey, setSortKey] = useState('LR')      // 'LR'|'LT'|'LJ'|'date'|'duration_s'
+  const [sortKey, setSortKey] = useState('LR')      // 'LR'|'LT'|'LJ'|'LY'|'date'|'duration_s'
   const [sortDesc, setSortDesc] = useState(true)    // sort direction
   const [rowMode, setRowMode] = useState('all')     // 'all' | 'top10' | 'bottom10'
   const [selected, setSelected] = useState([])      // selected job_ids
@@ -54,7 +55,7 @@ export default function ResonanceList() {
 
   const rows = (scope === 'mine' ? data?.mine : data?.all) || []
   const isMaster = !!data?.is_master
-  const isMetric = (k) => k === 'LR' || k === 'LT' || k === 'LJ'
+  const isMetric = (k) => k === 'LR' || k === 'LT' || k === 'LJ' || k === 'LY'
 
   // sort by any column; slice for Best/Worst 10 (metric only, respecting best direction)
   const view = useMemo(() => {
@@ -83,7 +84,7 @@ export default function ResonanceList() {
     const map = {}
     view.forEach(r => {
       const k = r.email || '—'
-      if (!map[k]) map[k] = { email: k, LR: [], LT: [], LJ: [] }
+      if (!map[k]) map[k] = { email: k, LR: [], LT: [], LJ: [], LY: [] }
       cols.forEach(c => { if (r[c] != null) map[k][c].push(r[c]) })
     })
     const users = Object.values(map).map(u => ({
@@ -91,6 +92,7 @@ export default function ResonanceList() {
       LR: u.LR.length ? u.LR.reduce((a,b)=>a+b,0)/u.LR.length : null,
       LT: u.LT.length ? u.LT.reduce((a,b)=>a+b,0)/u.LT.length : null,
       LJ: u.LJ.length ? u.LJ.reduce((a,b)=>a+b,0)/u.LJ.length : null,
+      LY: u.LY.length ? u.LY.reduce((a,b)=>a+b,0)/u.LY.length : null,
     }))
     const max = {}
     cols.forEach(c => { max[c] = Math.max(...users.map(u => u[c] || 0), 1e-30) })
@@ -146,8 +148,8 @@ export default function ResonanceList() {
   return (
     <div>
       <div className="page-header">
-        <h1>LR-LT-LJ — {scope === 'mine' ? 'My values' : 'Everyone'}</h1>
-        <p>Lajtner Resonance (higher is better) · Time (lower is better) · Jerk (higher is better).</p>
+        <h1>LR-LT-LJ-LY — {scope === 'mine' ? 'My values' : 'Everyone'}</h1>
+        <p>Lajtner Resonance (higher is better) · Time (lower is better) · Jerk (higher is better) · Yank (higher is better).</p>
       </div>
 
       <div style={{display:'flex',gap:'.4rem',flexWrap:'wrap',marginBottom:'.6rem',alignItems:'center'}}>
@@ -344,6 +346,7 @@ export default function ResonanceList() {
                     <span style={{color:'#44aaff',fontSize:'.85rem'}}><b>LR</b> 🔷 {fmtLR(row.LR)}</span>
                     <span style={{color:'var(--amber)',fontSize:'.85rem'}}><b>LT</b> ⏳ {ph.lajtner_time != null ? (+ph.lajtner_time).toFixed(3)+' s' : '—'}</span>
                     <span style={{color:'var(--amber)',fontSize:'.85rem'}}><b>LJ</b> 🌀 {ph.lajtner_jerk_deg != null ? fmtLJ(ph.lajtner_jerk_deg)+' °/s³' : '—'}</span>
+                    <span style={{color:'#c06ef0',fontSize:'.85rem'}}><b>LY</b> ⚡ {ph.lajtner_yank_ns != null ? fmtLY(ph.lajtner_yank_ns)+' N/s' : '—'}</span>
                   </div>
                   <div style={{overflowX:'auto'}}>
                     <table style={{width:'100%',borderCollapse:'collapse',fontSize:'.76rem',whiteSpace:'nowrap'}}>

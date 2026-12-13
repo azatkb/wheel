@@ -14,6 +14,12 @@ export default function TawkWidget() {
     window.__tawkInjected = true
     window.Tawk_API = window.Tawk_API || {}
     window.Tawk_LoadStart = new Date()
+
+    // --- Start minimized (closed) — widget loads but chat popup stays hidden ---
+    window.Tawk_API.onLoad = function () {
+      window.Tawk_API.minimize()
+    }
+
     // Pre-set the visitor if we already know who is logged in
     if (user?.email) {
       window.Tawk_API.visitor = { name: user.email.split('@')[0], email: user.email }
@@ -48,6 +54,7 @@ export default function TawkWidget() {
       apply()
     }
   }, [user?.email])
+
 
   return null
 }

@@ -4548,3 +4548,81 @@ async def update_order_status(order_id: str, body: OrderStatusUpdate):
         raise HTTPException(status_code=404, detail="Order not found")
 
     return {"ok": True, "status": body.status}
+
+# ── LR-LT-LJ-LY listing endpoint ─────────────────────────────────────
+# Add this to main.py (paste before the @app.get("/health") line)
+
+@app.get("/api/lr-lt-lj")
+async def lr_lt_lj_list(email: str = ""):
+    """Return LR / LT / LJ / LY values for every measurement.
+    - mine:  rows belonging to `email`
+    - all:   every user (emails masked for non-master)
+    - avg:   averages for mine / all
+    """
+    from app.database import _sb
+    sb = _sb()
+    if not sb:
+        raise HTTPException(503, "Database unavailable")
+
+    MASTER_EMAILS = ["azatkb22@gmail.com", "lajtnert@gmail.com"]
+    is_master = email.lower() in MASTER_EMAILS if email else False
+
+    # Fetch all physics_results rows
+    resp = sb.table("physics_results").select(
+        "job_id, user_email, created_at, duration_sec, medium, direction, "
+        "planck_freq, lajtner_time, a_lajtner, physics_json, hand, nickname"
+    ).order("created_at", desc=True).execute()
+
+    rows_all = []
+    for r in (resp.data or []):
+        lr = r.get("planck_freq")
+        lt = r.get("lajtner_time")
+        lj = r.get("a_lajtner")          # jerk in °/s³
+
+        # Yank lives inside physics_json
+        ly = None
+        pj = r.get("physics_json")
+        if pj:
+            try:
+                import json as _json
+                p = _json.loads(pj) if isinstance(pj, str) else pj
+                ly = p.get("lajtner_yank_ns")
+            except Exception:
+                pass
+
+        rows_all.append({
+            "job_id":     r.get("job_id") if (is_master or (r.get("user_email","").lower() == email.lower())) else None,
+            "email":      r.get("user_email") if is_master else (
+                          r.get("user_email") if r.get("user_email","").lower() == email.lower()
+                          else (r.get("user_email","")[:3] + "***") ),
+            "date":       (r.get("created_at") or "")[:10],
+            "duration_s": r.get("duration_sec"),
+            "hand":       r.get("hand"),
+            "nickname":   r.get("nickname") if (is_master or (r.get("user_email","").lower() == email.lower())) else None,
+            "LR":         lr,
+            "LT":         lt,
+            "LJ":         lj,
+            "LY":         ly,
+        })
+
+    rows_mine = [r for r in rows_all if r.get("email","").lower() == email.lower()] if email else []
+
+    def _avg(rows):
+        lrs = [r["LR"] for r in rows if r.get("LR")]
+        lts = [r["LT"] for r in rows if r.get("LT")]
+        ljs = [r["LJ"] for r in rows if r.get("LJ")]
+        lys = [r["LY"] for r in rows if r.get("LY")]
+        return {
+            "LR":    sum(lrs)/len(lrs) if lrs else None,
+            "LT":    sum(lts)/len(lts) if lts else None,
+            "LJ":    sum(ljs)/len(ljs) if ljs else None,
+            "LY":    sum(lys)/len(lys) if lys else None,
+            "count": len(rows),
+        }
+
+    return {
+        "mine":      rows_mine,
+        "all":       rows_all,
+        "avg":       { "mine": _avg(rows_mine), "all": _avg(rows_all) },
+        "is_master": is_master,
+    }

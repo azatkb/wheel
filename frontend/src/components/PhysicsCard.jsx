@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { fSI } from '../hooks/useChart'
 import LajtnerStats from './LajtnerStats'
-import PlanckDisclaimer from './PlanckDisclaimer'
 
 // SI prefix formatters
 const fmtOmega = (v) => {
@@ -50,7 +49,7 @@ const fmtLR = (v) => {
   const [mantissa, exp] = s.split('e')
   const expNum = exp.replace('-0','-').replace('+0','+')
   const signed = expNum.startsWith('-') ? expNum : (expNum.startsWith('+') ? expNum : '+' + expNum)
-  return `${mantissa}L${signed}R`
+  return `${mantissa}L ${signed}R`
 }
 
 // Extract k (the R exponent) from a Lajtner Resonance value.
@@ -62,14 +61,14 @@ const lrExponent = (v) => {
 // Brain-photon impossibility calculation (per the agreed physics).
 //   a = 10^11 neurons, f_source = 800 Hz (literature max neuron frequency)
 //   f_combined = a * f_source = 8e13 Hz   (simultaneous emission, 1 photon each)
-//   t = 10^k / (a * f_source^2)   seconds to accumulate a 10^k Hz-equivalent
+//   t = freq / (a * f_source)   seconds to accumulate freq Hz-equivalent
 const A_SOURCES = 1e11
 const F_SOURCE  = 800
 const H_EV      = 4.135667696e-15
 const F_COMBINED = A_SOURCES * F_SOURCE            // 8e13 Hz
 const E_COMBINED_EV = F_COMBINED * H_EV            // ≈ 0.827 eV
 
-const brainPhotonTime = (k) => 10 ** k / (A_SOURCES * F_SOURCE * F_SOURCE)
+const brainPhotonTime = (freq) => freq / (A_SOURCES * F_SOURCE)
 
 const fmtDuration = (t) => {
   if (!isFinite(t)) return '—'
@@ -383,7 +382,33 @@ export default function PhysicsCard({ msg, result, jobId, isPaid, showTable = tr
             </div>
           )
         })()}
+        {/* Lajtner Yank — Pro + Ultimate (N/s) */}
+        {msg?.display?.lajtner_yank_ns != null && (() => {
+          const y = +msg.display.lajtner_yank_ns
+          if (!isFinite(y) || y === 0) return null
+          const exp = Math.floor(Math.log10(Math.abs(y)))
+          const man = (y / Math.pow(10, exp)).toFixed(2)
+          return (
+            <div className="phys-val-box" style={{borderColor:'rgba(255,136,0,.3)'}}>
+              <div className="pv" style={{color:'var(--amber)'}}>{man} × 10<sup>{exp}</sup> <span style={{fontSize:'.5em',opacity:.8}}>N/s</span></div>
+              <div className="pl">Lajtner Yank{msg?.display?.medium ? ` · in ${msg.display.medium}` : ''}</div>
+            </div>
+          )
+        })()}
       </div>
+
+      {/* Jerk & Yank descriptions */}
+      {(msg?.display?.lajtner_jerk_deg != null || msg?.display?.lajtner_yank_ns != null) && (
+        <div style={{fontSize:'.75rem',color:'var(--muted)',margin:'.3rem 0 .5rem',lineHeight:1.55}}>
+          {msg?.display?.lajtner_yank_ns != null && (
+            <><strong style={{color:'var(--amber)'}}>Lajtner Yank</strong>: how fast the thought force increases (N/s).<br/></>
+          )}
+          {msg?.display?.lajtner_jerk_deg != null && (
+            <><strong style={{color:'var(--amber)'}}>Lajtner Jerk</strong>: how fast the object's acceleration caused by thought force changes (°/s³).
+            {msg?.display?.lajtner_yank_ns != null && ' For an object of constant mass, it equals the Lajtner Yank divided by the mass.'}</>
+          )}
+        </div>
+      )}
 
       <LajtnerStats />
 
@@ -419,38 +444,62 @@ export default function PhysicsCard({ msg, result, jobId, isPaid, showTable = tr
             f = E/h &nbsp;·&nbsp; h = 6.63×10⁻³⁴ J·s
           </div>
 
-          {/* Brain-photon impossibility line (first-row explanation) */}
+          {/* Theoretical Model — disclaimer + Version 1 & 2 */}
           {(() => {
-            const k = lrExponent(msg.display.planck_freq_raw || msg.display.planck_freq_Hz)
-            if (k == null) return null
-            const t = brainPhotonTime(k)
+            const freqVal = msg.display.planck_freq_raw || msg.display.planck_freq_Hz
+            const k = lrExponent(freqVal)
+            const t1 = brainPhotonTime(freqVal)        // Version 1: 1 quantum/s/cell
+            const t2 = t1 / F_SOURCE                   // Version 2: 800 quanta/s/cell
+            const years1 = t1 / (365.25 * 86400)
+            const years2 = t2 / (365.25 * 86400)
+            const fmtYears = (y) => {
+              if (y >= 1e6) return y.toExponential(2) + ' years'
+              return y.toLocaleString(undefined,{maximumFractionDigits:0}) + ' years'
+            }
             return (
               <div style={{marginTop:'.55rem',paddingTop:'.55rem',
                 borderTop:'1px dashed rgba(255,136,0,.3)',
-                fontSize:'.78rem',color:'var(--text)',lineHeight:1.6}}>
-                <strong>This Lajtner Resonance cannot be sent by the brain&apos;s photons.</strong>
-                <span onClick={() => setShowBrainInfo(true)}
-                  title="How is this calculated?"
-                  style={{cursor:'pointer',display:'inline-flex',alignItems:'center',
-                    justifyContent:'center',width:15,height:15,borderRadius:'50%',
-                    fontSize:'.62rem',fontWeight:700,marginLeft:6,verticalAlign:'middle',
-                    background:'var(--bg3)',border:'1px solid var(--border)',color:'var(--muted)'}}>?</span>
-                <br/>
+                fontSize:'.78rem',color:'var(--text)',lineHeight:1.7,textAlign:'left'}}>
+                <div style={{display:'flex',alignItems:'center',gap:'.4rem',marginBottom:'.4rem'}}>
+                  <strong style={{fontSize:'.85rem'}}>A Theoretical Model</strong>
+                  <span onClick={() => setShowBrainInfo(true)}
+                    title="How is this calculated?"
+                    style={{cursor:'pointer',display:'inline-flex',alignItems:'center',
+                      padding:'.15rem .5rem',borderRadius:12,
+                      fontSize:'.7rem',fontWeight:600,
+                      background:'var(--bg3)',border:'1px solid var(--border)',color:'var(--amber)'}}>
+                    more info
+                  </span>
+                </div>
                 <span style={{color:'var(--muted)'}}>
-                  If all 10<sup>11</sup> neurons emitted one photon at once:{' '}
-                  f<sub>combined</sub> = 10<sup>11</sup> × 800 Hz = <strong>8×10<sup>13</sup> Hz</strong>.
+                  Lajtner Resonance shows the energy of a theoretical photon that doesn&apos;t exist.
+                  The brain can&apos;t emit it; it&apos;s only used for the calculation.
+                  The brain usually emits 0.1–300 Hz and reaches 800 Hz only in certain diseases.
+                  We used 800 Hz because the brain is still capable of it.
+                </span><br/><br/>
+                <span style={{color:'var(--muted)'}}>
+                  <strong style={{color:'var(--text)'}}>Version 1:</strong>{' '}
+                  If every brain cell emits an 800 Hz quantum once per second, it would take about{' '}
+                  <strong style={{color:'var(--amber)'}}>{fmtYears(years1)}</strong>{' '}
+                  to produce this energy.
                 </span><br/>
                 <span style={{color:'var(--muted)'}}>
-                  Time needed to build your +{k}R:{' '}
-                  <strong style={{color:'var(--amber)'}}>{fmtDuration(t)}</strong>.
-                </span>
+                  <strong style={{color:'var(--text)'}}>Version 2:</strong>{' '}
+                  If every brain cell emits one quantum per oscillation cycle, that&apos;s 800 times per second.
+                  Then it wouldn&apos;t take nearly as many years, but it would still take a few decades:{' '}
+                  <strong style={{color:'var(--amber)'}}>{fmtYears(years2)}</strong>.
+                </span><br/><br/>
+                <em style={{color:'var(--green)',fontSize:'.82rem'}}>
+                  For you, though, the star starts spinning after just a few minutes.
+                  This is the hidden power of your mind.
+                </em>
               </div>
             )
           })()}
         </div>
       )}
 
-      {/* Planck explanation */}
+      {/* LR explanation — your result / higher is better */}
       {msg?.display?.planck_freq_Hz != null && (
         <div style={{fontSize:'.82rem',color:'var(--muted)',padding:'.5rem .75rem',
           background:'rgba(255,136,0,.05)',border:'1px solid rgba(255,136,0,.15)',
@@ -459,14 +508,10 @@ export default function PhysicsCard({ msg, result, jobId, isPaid, showTable = tr
           Your result: <strong style={{color:'var(--amber)'}}>
             {fmtLR(msg.display.planck_freq_raw || msg.display.planck_freq_Hz)}
           </strong>{' '}
-          <span>— higher is better (example: 1L20R &lt; 2L20R, and 1L20R ≪ 1L21R).</span><br/>
-          <em style={{color:'var(--green)'}}>This is a special directed intent energy that you have.</em><br/>
-          The brain&apos;s electromagnetic waves do not exceed <strong>800 Hz (8.00×10²)</strong>, according to mainstream science.
+          <span>— higher is better (example: 1L&nbsp;+20R &lt; 2L&nbsp;+20R, and 1L&nbsp;+20R ≪ 1L&nbsp;+21R).</span><br/>
+          <em style={{color:'var(--green)'}}>This is a special directed intent energy that you have.</em>
         </div>
       )}
-
-      {/* Planck formula disclaimer */}
-      {msg?.display?.planck_freq_Hz != null && <PlanckDisclaimer />}
 
       {/* Power verdict: weak / strong vs average */}
       {msg?.power_verdict && (
@@ -576,8 +621,9 @@ export default function PhysicsCard({ msg, result, jobId, isPaid, showTable = tr
 
       {/* Brain-photon impossibility — explanation popup */}
       {showBrainInfo && (() => {
-        const k = lrExponent(msg?.display?.planck_freq_raw || msg?.display?.planck_freq_Hz)
-        const t = k != null ? brainPhotonTime(k) : null
+        const freqPopup = msg?.display?.planck_freq_raw || msg?.display?.planck_freq_Hz
+        const k = lrExponent(freqPopup)
+        const t = freqPopup ? brainPhotonTime(freqPopup) : null
         return (
           <div onClick={e => e.target === e.currentTarget && setShowBrainInfo(false)}
             style={{position:'fixed',inset:0,zIndex:1200,background:'rgba(0,0,0,.65)',
@@ -602,14 +648,14 @@ export default function PhysicsCard({ msg, result, jobId, isPaid, showTable = tr
                   E<sub>combined</sub> ≈ {E_COMBINED_EV.toFixed(4)} eV
                 </div>
                 <p style={{marginBottom:'.6rem'}}>
-                  Your Lajtner Resonance has an R-exponent of <strong>k = {k}</strong> (the number after the “+”,
-                  meaning 10<sup>{k}</sup>). The time the whole brain would need to accumulate a
-                  10<sup>{k}</sup> Hz-equivalent photon energy is:
+                  Your Lajtner Resonance is{' '}
+                  <strong>{fmtLR(freqPopup)}</strong> Hz.
+                  The time the whole brain would need to accumulate this frequency is:
                 </p>
                 <div style={{background:'var(--bg3)',borderRadius:8,padding:'.6rem .8rem',
                   fontFamily:'var(--font-mono)',fontSize:'.82rem',marginBottom:'.6rem'}}>
-                  t = 10<sup>{k}</sup> / (a × f<sub>source</sub><sup>2</sup>)
-                  {' '}= 10<sup>{k}</sup> / (10<sup>11</sup> × 800<sup>2</sup>)<br/>
+                  t = freq / (a × f<sub>source</sub>)
+                  {' '}= {fmtLR(freqPopup)} / (10<sup>11</sup> × 800)<br/>
                   = <strong style={{color:'var(--amber)'}}>{t != null ? fmtDuration(t) : '—'}</strong>
                 </div>
                 <p style={{color:'var(--muted)',fontSize:'.8rem'}}>
