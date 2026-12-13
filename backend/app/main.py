@@ -4569,7 +4569,7 @@ async def lr_lt_lj_list(email: str = ""):
 
     # Fetch all physics_results rows
     resp = sb.table("physics_results").select(
-        "job_id, user_email, created_at, duration_sec, medium, direction, "
+        "job_id, email, created_at, duration_sec, medium, direction, "
         "planck_freq, lajtner_time, a_lajtner, physics_json, hand, nickname"
     ).order("created_at", desc=True).execute()
 
@@ -4591,14 +4591,14 @@ async def lr_lt_lj_list(email: str = ""):
                 pass
 
         rows_all.append({
-            "job_id":     r.get("job_id") if (is_master or (r.get("user_email","").lower() == email.lower())) else None,
-            "email":      r.get("user_email") if is_master else (
-                          r.get("user_email") if r.get("user_email","").lower() == email.lower()
-                          else (r.get("user_email","")[:3] + "***") ),
+            "job_id":     r.get("job_id") if (is_master or (r.get("email","").lower() == email.lower())) else None,
+            "email":      r.get("email") if is_master else (
+                          r.get("email") if r.get("email","").lower() == email.lower()
+                          else (r.get("email","")[:3] + "***") ),
             "date":       (r.get("created_at") or "")[:10],
             "duration_s": r.get("duration_sec"),
             "hand":       r.get("hand"),
-            "nickname":   r.get("nickname") if (is_master or (r.get("user_email","").lower() == email.lower())) else None,
+            "nickname":   r.get("nickname") if (is_master or (r.get("email","").lower() == email.lower())) else None,
             "LR":         lr,
             "LT":         lt,
             "LJ":         lj,
