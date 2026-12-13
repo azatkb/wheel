@@ -4560,6 +4560,7 @@ async def lr_lt_lj_list(email: str = ""):
     - avg:   averages for mine / all
     """
     from app.database import _sb
+    import json as _json
     sb = _sb()
     if not sb:
         raise HTTPException(503, "Database unavailable")
@@ -4567,45 +4568,72 @@ async def lr_lt_lj_list(email: str = ""):
     MASTER_EMAILS = ["azatkb22@gmail.com", "lajtnert@gmail.com"]
     is_master = email.lower() in MASTER_EMAILS if email else False
 
-    # Fetch all physics_results rows
+    # Only select columns that actually exist in physics_results table
     resp = sb.table("physics_results").select(
-        "job_id, email, created_at, duration_sec, medium, direction, "
-        "planck_freq, lajtner_time, a_lajtner, physics_json, hand, nickname"
+        "job_id, email, created_at, t_lajtner, a_lajtner, physics_json"
     ).order("created_at", desc=True).execute()
+
+    # Get hand/nickname/duration from wt_jobs (separate table)
+    job_ids = list({r.get("job_id") for r in (resp.data or []) if r.get("job_id")})
+    jobs_map = {}
+    if job_ids:
+        # Fetch in batches of 50
+        for i in range(0, len(job_ids), 50):
+            batch = job_ids[i:i+50]
+            jr = sb.table("wt_jobs").select(
+                "id, duration_sec, nickname, hand_visible, direction"
+            ).in_("id", batch).execute()
+            for j in (jr.data or []):
+                jobs_map[j["id"]] = j
 
     rows_all = []
     for r in (resp.data or []):
-        lr = r.get("planck_freq")
-        lt = r.get("lajtner_time")
-        lj = r.get("a_lajtner")          # jerk in °/s³
-
-        # Yank lives inside physics_json
+        # LR (planck_freq) and LY from physics_json
+        lr = None
         ly = None
+        hand = None
         pj = r.get("physics_json")
         if pj:
             try:
-                import json as _json
                 p = _json.loads(pj) if isinstance(pj, str) else pj
+                lr = p.get("planck_freq")
                 ly = p.get("lajtner_yank_ns")
+                hand = p.get("hand")
             except Exception:
                 pass
 
+        # LT and LJ from dedicated columns
+        lt = r.get("t_lajtner")
+        lj = r.get("a_lajtner")
+
+        # Job info (duration, nickname)
+        job = jobs_map.get(r.get("job_id"), {})
+        dur = job.get("duration_sec")
+        nickname = job.get("nickname")
+
+        # If hand not in physics_json, derive from job direction
+        if not hand:
+            d = job.get("direction")
+            if d:
+                hand = d  # "left" / "right"
+
+        own = email and r.get("email","").lower() == email.lower()
+
         rows_all.append({
-            "job_id":     r.get("job_id") if (is_master or (r.get("email","").lower() == email.lower())) else None,
-            "email":      r.get("email") if is_master else (
-                          r.get("email") if r.get("email","").lower() == email.lower()
-                          else (r.get("email","")[:3] + "***") ),
+            "job_id":     r.get("job_id") if (is_master or own) else None,
+            "email":      r.get("email") if (is_master or own)
+                          else (r.get("email","")[:3] + "***"),
             "date":       (r.get("created_at") or "")[:10],
-            "duration_s": r.get("duration_sec"),
-            "hand":       r.get("hand"),
-            "nickname":   r.get("nickname") if (is_master or (r.get("email","").lower() == email.lower())) else None,
+            "duration_s": dur,
+            "hand":       hand,
+            "nickname":   nickname if (is_master or own) else None,
             "LR":         lr,
             "LT":         lt,
             "LJ":         lj,
             "LY":         ly,
         })
 
-    rows_mine = [r for r in rows_all if r.get("email","").lower() == email.lower()] if email else []
+    rows_mine = [r for r in rows_all if email and r.get("email","").lower() == email.lower()] if email else []
 
     def _avg(rows):
         lrs = [r["LR"] for r in rows if r.get("LR")]
